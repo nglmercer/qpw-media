@@ -9,6 +9,7 @@ members = [
     "crates/recording",
     "crates/dsp",
     "crates/effects",
+    "crates/midi",
 ]
 resolver = "2"
 

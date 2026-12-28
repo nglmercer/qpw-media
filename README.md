@@ -1,7 +1,7 @@
 # qpw-media
 
 Bibliotecas de Rust para qpwgraph-rs en
-**Linux y Windows**. Los nueve paquetes
+**Linux y Windows**. Los diez paquetes
 compilan sin descargar dependencias y no necesitan un servidor de audio,
 una cámara ni una interfaz gráfica para ejecutar las pruebas predeterminadas.
 
@@ -9,6 +9,7 @@ una cámara ni una interfaz gráfica para ejecutar las pruebas predeterminadas.
 | --- | --- | --- |
 | [qpw-audio](crates/audio/src/lib.rs) | Convertir, remuestrear, enrutar y mezclar PCM. Leer y escribir WAV. | [Mezclar dos archivos](crates/audio/examples/mix.rs) |
 | [qpw-video](crates/video/src/lib.rs) | Validar y transformar fotogramas en CPU. Leer y escribir Y4M. | [Reflejar vídeo horizontalmente](crates/video/examples/mirror.rs) |
+| [qpw-midi](crates/midi/src/lib.rs) | Enumerar puertos, conectarlos y procesar mensajes MIDI 1.0. | [Distribución en memoria](crates/midi/tests/loopback.rs) |
 | [qpw-devices](crates/devices/src/lib.rs) | Enumerar interfaces de audio y nodos de vídeo del sistema. | [Listar dispositivos](crates/devices/examples/devices.rs) |
 | [qpw-native](crates/native/src/lib.rs) | Capturar audio y vídeo, reproducir PCM y mostrar fotogramas. | [Flujos en vivo](crates/native/examples/live.rs) |
 | [qpw-router](crates/router/src/lib.rs) | Distribuir y mezclar PCM entre salidas con relojes independientes. | [Matriz de mezcla](crates/router/src/tests.rs) |
@@ -18,8 +19,8 @@ una cámara ni una interfaz gráfica para ejecutar las pruebas predeterminadas.
 | [qpw-recording](crates/recording/src/lib.rs) | Escribir WAV en segundo plano y recuperar tomas interrumpidas. | [Grabación](crates/recording/tests/takes.rs) |
 
 Los núcleos de audio y vídeo usan la biblioteca estándar de Rust y prohíben
-`unsafe`. Los adaptadores de sistema se concentran en `qpw-devices` y
-`qpw-native`. Solo hay dependencias entre paquetes de este repositorio.
+`unsafe`. Los adaptadores de sistema se concentran en `qpw-devices`,
+`qpw-midi` y `qpw-native`. Solo hay dependencias entre paquetes de este repositorio.
 La licencia es [MIT](LICENSE).
 
 ## Probar en local
@@ -45,6 +46,25 @@ cargo run --release --frozen --example mirror -- entrada.y4m espejo.y4m
 aporta el 50 % de su amplitud a la salida estéreo de 16 bits. Si una termina
 antes, el resto de esa entrada aporta silencio. `mirror` conserva la resolución
 y la frecuencia de fotogramas de un Y4M I420 progresivo de 8 bits.
+
+## MIDI
+
+`Patchbay::new(Native::open()?)` consulta los puertos del sistema.
+Usa `view()` para verlos y `refresh()` para detectar cambios. Pasa una
+`Route` con los identificadores de origen y destino a `connect` o
+`disconnect`. El sistema entrega los eventos de las rutas nativas.
+
+- En Linux se usa el secuenciador ALSA mediante `/dev/snd/seq` e
+  `ioctl`, sin libasound. Las suscripciones entre otros clientes pueden
+  persistir al cerrar la sesión. Los puertos dúplex aparecen en ambos sentidos.
+- En Windows se usa WinMM. Solo se muestran los enlaces de la sesión,
+  que se liberan al cerrarla. Si varios dispositivos idénticos carecen
+  de ruta de interfaz, su orden de enumeración determina su identidad.
+
+Para flujos de bytes, `message::Decoder` y `message::Encoder` admiten
+estado acumulado (*running status*), eventos de tiempo real intercalados y
+SysEx con memoria acotada por el llamador. Cada flujo necesita su propio estado.
+`cargo test -p qpw-midi --frozen` usa únicamente mensajes y dispositivos simulados.
 
 ## Captura y reproducción en tiempo real
 
@@ -114,6 +134,7 @@ Para una aplicación que esté en una carpeta hermana de `qpw-media`, añade al
 [dependencies]
 qpw-audio = { path = "../qpw-media/crates/audio" }
 qpw-video = { path = "../qpw-media/crates/video" }
+qpw-midi = { path = "../qpw-media/crates/midi" }
 qpw-devices = { path = "../qpw-media/crates/devices" }
 qpw-native = { path = "../qpw-media/crates/native" }
 ```
@@ -204,7 +225,7 @@ cargo test --workspace --release --frozen
 cargo tree --workspace --target all --frozen
 ```
 
-El árbol de dependencias debe mostrar únicamente los nueve paquetes locales.
+El árbol de dependencias debe mostrar únicamente los diez paquetes locales.
 En Linux, `tools/linux-tests/run.sh` simula las respuestas de ALSA y V4L2
 con las cabeceras del kernel, un compilador C y el enlazador del sistema.
 Este código de prueba no forma parte de las bibliotecas. Para verificar
