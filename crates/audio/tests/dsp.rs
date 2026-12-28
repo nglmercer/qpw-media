@@ -137,3 +137,15 @@ fn fractional_rate_and_small_output_slices_preserve_the_stereo_timeline() {
     assert_eq!(frames, 140);
     assert_eq!(staged, [128.0, -128.0]);
 }
+
+#[test]
+fn planar_meter_ignores_invalid_samples_without_diluting_the_rms() {
+    use qpw_audio::Meter;
+    let planes = [[0.25, f32::NAN], [-0.75, f32::INFINITY]];
+    assert_eq!(
+        Meter::measure_finite(planes.into_iter().flatten()),
+        Some(Meter::measure(&[0.25, -0.75]))
+    );
+    assert_eq!(Meter::measure_finite([f32::NAN]), None);
+    assert_eq!(Meter::measure_finite([]), None);
+}

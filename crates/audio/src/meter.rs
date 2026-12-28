@@ -20,6 +20,21 @@ impl Meter {
         }
         levels.finish(samples.len(), 0)
     }
+
+    /// Measure discontiguous or planar data without allocating a contiguous
+    /// block. Ignore invalid values, including them in neither level nor
+    /// sample count. Return None when no valid reading was received.
+    pub fn measure_finite(samples: impl IntoIterator<Item = f32>) -> Option<Self> {
+        let mut levels = Levels::default();
+        let mut count = 0;
+        for sample in samples {
+            if sample.is_finite() {
+                levels.push(sample);
+                count += 1;
+            }
+        }
+        (count > 0).then(|| levels.finish(count, 0))
+    }
 }
 
 #[derive(Default)]
