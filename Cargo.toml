@@ -1,5 +1,15 @@
 [workspace]
-members = ["crates/audio", "crates/video", "crates/devices", "crates/native"]
+members = [
+    "crates/audio",
+    "crates/video",
+    "crates/native",
+    "crates/devices",
+    "crates/runtime",
+    "crates/router",
+    "crates/recording",
+    "crates/dsp",
+    "crates/effects",
+]
 resolver = "2"
 
 [workspace.package]

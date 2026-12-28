@@ -19,6 +19,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets --frozen -- -D warnings
       - run: cargo test --workspace --release --frozen
       - run: cargo build --workspace --examples --release --frozen
+      - run: cargo run --release --frozen --example stress -- 500
       - name: Simulate ALSA and V4L2
         if: runner.os == 'Linux'
         run: tools/linux-tests/run.sh

@@ -1,18 +1,22 @@
 # Integración con qpwgraph-rs
 
 La rama de integración de [qpwgraph-rs](https://github.com/nglmercer/qpwgraph-rs)
-fija los cuatro paquetes a la misma revisión Git. Los cambios de API deben
+fija los nueve paquetes a la misma revisión Git. Los cambios de API deben
 actualizarse juntos en el manifiesto del espacio de trabajo y en Cargo.lock.
 
 | Área | API compartida | Responsabilidad de qpwgraph-rs |
 | --- | --- | --- |
-| Señal de audio | `dsp`, `Meter`, `VariableResampler` | Construir rutas, planificar efectos y calcular la corrección de deriva |
+| Señal de audio | `dsp`, `Meter`, `VariableResampler` | Suministrar los bloques, niveles y formatos negociados |
 | Intercambio entre hilos | `sample_ring` | Asignar cada extremo, gestionar pérdidas y rellenar silencios |
-| Formatos y grabación | `pcm`, `wav` | Negociar formatos, recuperar grabaciones y elegir archivos |
+| Formatos y grabación | `pcm`, `wav` | Negociar formatos y elegir archivos |
 | Vídeo | `VideoSpec`, `FrameBuffer`, `Transform::apply_with` | Conservar tiempos, elegir redondeo y muestreo, presentar miniaturas |
 | Colas | `FrameChannel`, `Latest` | Seleccionar capacidad y coordinar productores y consumidores |
 | Inventario | `qpw_devices::list` | Proyectar los dispositivos en el grafo y detectar desconexiones |
 | Flujos | `qpw_native::audio`, `Camera`, `Display` | Abrir y cerrar los trabajadores de cada enlace |
+| Motor | `qpw_router::Matrix` | Agrupar rutas y entregar el nivel de llenado de cada salida |
+| Ejecución | `qpw_runtime::Worker`, `Cadence` | Elegir dispositivos y atender errores fuera del ciclo |
+| Efectos | `qpw_effects::process_guarded`, `qpw_dsp` | Preparar plugins y administrar parámetros, WASM y modelos |
+| Grabación | `qpw_recording::RecorderWriter` | Decidir cuándo iniciar, guardar o recuperar una toma |
 
 ## Uso en el grafo
 

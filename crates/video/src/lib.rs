@@ -21,6 +21,7 @@
 #![forbid(unsafe_code)]
 
 mod channel;
+mod composite;
 mod frame;
 mod queue;
 mod transform;
