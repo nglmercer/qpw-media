@@ -1,7 +1,7 @@
 # Integración con qpwgraph-rs
 
 La rama de integración de [qpwgraph-rs](https://github.com/nglmercer/qpwgraph-rs)
-fija los nueve paquetes a la misma revisión Git. Los cambios de API deben
+fija los diez paquetes a la misma revisión Git. Los cambios de API deben
 actualizarse juntos en el manifiesto del espacio de trabajo y en Cargo.lock.
 
 | Área | API compartida | Responsabilidad de qpwgraph-rs |
@@ -13,6 +13,7 @@ actualizarse juntos en el manifiesto del espacio de trabajo y en Cargo.lock.
 | Colas | `FrameChannel`, `Latest` | Seleccionar capacidad y coordinar productores y consumidores |
 | Inventario | `qpw_devices::list` | Proyectar los dispositivos en el grafo y detectar desconexiones |
 | Flujos | `qpw_native::audio`, `Camera`, `Display` | Abrir y cerrar los trabajadores de cada enlace |
+| MIDI | `qpw_midi::Native`, `Patchbay`, `Snapshot` | Conservar espacios de nombres, posiciones y enlaces visibles |
 | Motor | `qpw_router::Matrix` | Agrupar rutas y entregar el nivel de llenado de cada salida |
 | Ejecución | `qpw_runtime::Worker`, `Cadence` | Elegir dispositivos y atender errores fuera del ciclo |
 | Efectos | `qpw_effects::process_guarded`, `qpw_dsp` | Preparar plugins y administrar parámetros, WASM y modelos |
@@ -30,9 +31,15 @@ bloque aunque esté conectada a varias salidas. Cada salida recibe una mezcla.
 Las cámaras se conectan al destino de vista previa. El inventario y los
 medidores por sí solos no inician ninguna captura.
 
+El adaptador MIDI se usa tanto con las sesiones habituales como con
+`--native-media`. Una entrada de la computadora es una fuente del grafo.
+Las dos direcciones de un puerto ALSA dúplex tienen identificadores distintos.
+Una suscripción de solo lectura sigue visible. Al actualizar el inventario,
+el grafo conserva los enlaces por pareja de puertos y las posiciones por nodo.
+
 ## Validación
 
-Las pruebas de la biblioteca generan muestras y fotogramas en memoria.
+Las pruebas de la biblioteca generan mensajes MIDI, muestras y fotogramas en memoria.
 Los simuladores de Linux interceptan las llamadas del núcleo en ejecutables
 de prueba aislados. El grafo proporciona un inventario y trabajadores
 simulados que usan el enrutador y las colas de producción.

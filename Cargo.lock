@@ -22,6 +22,10 @@ name = "qpw-effects"
 version = "0.1.0"
 
 [[package]]
+name = "qpw-midi"
+version = "0.1.0"
+
+[[package]]
 name = "qpw-native"
 version = "0.1.0"
 dependencies = [
