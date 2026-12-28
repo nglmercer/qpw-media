@@ -170,6 +170,82 @@ impl<R: Read> Reader<R> {
     }
 }
 
+/// Size of a fixed WAV header containing a 16-byte format chunk and data chunk.
+pub const COMPACT_HEADER_BYTES: usize = 44;
+
+/// Build a fixed-size WAV header for a recorder that updates its length in
+/// place. A placeholder uses zero frames. Float output omits the
+/// extension and fact chunk for compatibility with existing 44-byte layouts.
+/// For general streaming output prefer [`Writer`].
+pub fn compact_header(
+    format: AudioFormat,
+    encoding: PcmFormat,
+    frames: u32,
+) -> io::Result<[u8; COMPACT_HEADER_BYTES]> {
+    let mut header = [0; COMPACT_HEADER_BYTES];
+    write_header(&mut &mut header[..], format, encoding, frames, false)?;
+    Ok(header)
+}
+
+/// Inspect the format and declared data bytes of a [`compact_header`].
+///
+/// A recorder can lose power between updating the two length fields. Validate
+/// the rest of the header independently of both lengths, and return the raw
+/// data length for the caller to check against the available whole frames.
+/// Use [`Reader`] for finalized files where both lengths must be valid.
+pub fn inspect_compact_header(
+    mut header: [u8; COMPACT_HEADER_BYTES],
+) -> io::Result<(AudioFormat, PcmFormat, u32)> {
+    let mut length = [0; 4];
+    length.copy_from_slice(&header[40..]);
+    header[4..8].copy_from_slice(&36u32.to_le_bytes());
+    header[40..].fill(0);
+    let reader = Reader::new(&header[..])?;
+    Ok((
+        reader.format(),
+        reader.encoding(),
+        u32::from_le_bytes(length),
+    ))
+}
+
+fn write_header(
+    output: &mut impl Write,
+    format: AudioFormat,
+    encoding: PcmFormat,
+    frames: u32,
+    fact: bool,
+) -> io::Result<bool> {
+    let float = encoding == PcmFormat::F32Le;
+    let bits = encoding.bytes_per_sample() as u16 * 8;
+    let align = format.channels() * (bits / 8);
+    let byte_rate = format.sample_rate() * u32::from(align);
+    let len = u64::from(frames) * u64::from(align);
+    // Float adds a 2-byte format extension length and a 12-byte fact chunk.
+    let overhead = if fact { 50 } else { 36 };
+    let size = u32::try_from(overhead + len + len % 2)
+        .map_err(|_| Error::new(InvalidInput, "stream exceeds RIFF size limit"))?;
+
+    output.write_all(b"RIFF")?;
+    output.write_all(&size.to_le_bytes())?;
+    output.write_all(b"WAVEfmt ")?;
+    output.write_all(&(if fact { 18u32 } else { 16 }).to_le_bytes())?;
+    output.write_all(&(if float { 3u16 } else { 1 }).to_le_bytes())?;
+    output.write_all(&format.channels().to_le_bytes())?;
+    output.write_all(&format.sample_rate().to_le_bytes())?;
+    output.write_all(&byte_rate.to_le_bytes())?;
+    output.write_all(&align.to_le_bytes())?;
+    output.write_all(&bits.to_le_bytes())?;
+    if fact {
+        output.write_all(&0u16.to_le_bytes())?;
+        output.write_all(b"fact")?;
+        output.write_all(&4u32.to_le_bytes())?;
+        output.write_all(&frames.to_le_bytes())?;
+    }
+    output.write_all(b"data")?;
+    output.write_all(&(len as u32).to_le_bytes())?;
+    Ok(len % 2 != 0)
+}
+
 /// Writes a single data chunk with a known frame count. Call [`Self::finish`]
 /// to check the final length and append padding.
 pub struct Writer<W> {
@@ -188,40 +264,19 @@ impl<W: Write> Writer<W> {
         encoding: PcmFormat,
         frames: u32,
     ) -> io::Result<Self> {
-        let float = encoding == PcmFormat::F32Le;
-        let bits = encoding.bytes_per_sample() as u16 * 8;
-        let align = format.channels() * (bits / 8);
-        let byte_rate = format.sample_rate() * u32::from(align);
-        let len = u64::from(frames) * u64::from(align);
-        // Float adds a 2-byte format extension length and a 12-byte fact chunk.
-        let overhead = if float { 50 } else { 36 };
-        let size = u32::try_from(overhead + len + len % 2)
-            .map_err(|_| Error::new(InvalidInput, "stream exceeds RIFF size limit"))?;
-
-        output.write_all(b"RIFF")?;
-        output.write_all(&size.to_le_bytes())?;
-        output.write_all(b"WAVEfmt ")?;
-        output.write_all(&(if float { 18u32 } else { 16 }).to_le_bytes())?;
-        output.write_all(&(if float { 3u16 } else { 1 }).to_le_bytes())?;
-        output.write_all(&format.channels().to_le_bytes())?;
-        output.write_all(&format.sample_rate().to_le_bytes())?;
-        output.write_all(&byte_rate.to_le_bytes())?;
-        output.write_all(&align.to_le_bytes())?;
-        output.write_all(&bits.to_le_bytes())?;
-        if float {
-            output.write_all(&0u16.to_le_bytes())?;
-            output.write_all(b"fact")?;
-            output.write_all(&4u32.to_le_bytes())?;
-            output.write_all(&frames.to_le_bytes())?;
-        }
-        output.write_all(b"data")?;
-        output.write_all(&(len as u32).to_le_bytes())?;
+        let padded = write_header(
+            &mut output,
+            format,
+            encoding,
+            frames,
+            encoding == PcmFormat::F32Le,
+        )?;
         Ok(Self {
             output,
             channels: usize::from(format.channels()),
             encoding,
             remaining: Some(frames),
-            padded: len % 2 != 0,
+            padded,
         })
     }
 

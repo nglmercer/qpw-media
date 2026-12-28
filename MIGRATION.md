@@ -1,62 +1,38 @@
-# Integración gradual con qpwgraph-rs
+# Integración con qpwgraph-rs
 
-[qpwgraph-rs](https://github.com/nglmercer/qpwgraph-rs) consume las bibliotecas
-por revisión fija durante la migración. La primera etapa cubre el cálculo de
-pico y RMS, el recorte y los reflejos horizontal y vertical. Al comparar
-resultados se deben conservar los canales de relleno, el alfa y los tiempos
-de presentación originales.
+La rama de integración de [qpwgraph-rs](https://github.com/nglmercer/qpwgraph-rs)
+fija los cuatro paquetes a la misma revisión Git. Los cambios de API deben
+actualizarse juntos en el manifiesto del espacio de trabajo y en Cargo.lock.
 
-El escalado y la escala de grises necesitan pruebas de paridad adicionales.
-El punto de muestreo y el redondeo originales difieren de los de
-`qpw_video::Transform`.
-
-| Responsabilidad actual | Punto de entrada en qpw-media | Qué permanece en la aplicación |
+| Área | API compartida | Responsabilidad de qpwgraph-rs |
 | --- | --- | --- |
-| Mezclador en `pw-graph-backend/src/router` | `qpw_audio::Router`, `Route`, `Meter` | Traducir los puertos del grafo a índices y gestionar los ciclos de audio |
-| Conversión de muestras y frecuencia | `pcm::PcmFormat`, `resample::LinearResampler` | Negociar formatos y compensar la deriva de los relojes físicos |
-| Fotogramas y filtros de `pw-graph-video` | `qpw_video::Frame`, `VideoSpec`, `Transform` | Preparar la memoria, ejecutar el trabajo y presentar la imagen |
-| Colas y vista previa | `AudioQueue`, `FrameQueue` | Coordinar los hilos, fijar la capacidad y publicar los contadores |
-| Inventario de dispositivos | `qpw_devices::list` | Asociar interfaces con nodos y sesiones, resolver permisos y cambios de dispositivo |
-| Flujos nativos | `qpw_native::audio`, `camera::Camera`, `display::Display` | Decidir cuándo usar acceso directo y coordinar el ciclo de vida de los hilos |
+| Señal de audio | `dsp`, `Meter`, `VariableResampler` | Construir rutas, planificar efectos y calcular la corrección de deriva |
+| Intercambio entre hilos | `sample_ring` | Asignar cada extremo, gestionar pérdidas y rellenar silencios |
+| Formatos y grabación | `pcm`, `wav` | Negociar formatos, recuperar grabaciones y elegir archivos |
+| Vídeo | `VideoSpec`, `FrameBuffer`, `Transform::apply_with` | Conservar tiempos, elegir redondeo y muestreo, presentar miniaturas |
+| Colas | `FrameChannel`, `Latest` | Seleccionar capacidad y coordinar productores y consumidores |
+| Inventario | `qpw_devices::list` | Proyectar los dispositivos en el grafo y detectar desconexiones |
+| Flujos | `qpw_native::audio`, `Camera`, `Display` | Abrir y cerrar los trabajadores de cada enlace |
 
-El acceso directo a PCM no reproduce el grafo de un servidor PipeWire ni
-el audio por aplicación de WASAPI. Conservar esas rutas permite mantener
-sesiones, enlaces y efectos mientras se prueba el acceso directo.
+## Uso en el grafo
 
-## Orden de sustitución
+El procesamiento compartido se usa también en el modo habitual con PipeWire
+o Core Audio. Esos servicios mantienen las sesiones por aplicación, los
+dispositivos virtuales y las demás funciones específicas de cada sistema.
 
-1. **Audio en memoria.** Convertir los puertos conectados a rutas. Preparar
-   un remuestreador por flujo que cambie de frecuencia y alimentar el mezclador
-   con bloques a una frecuencia común. Comparar ambos motores con los mismos
-   bloques de prueba, incluyendo entradas cortas y cambios de ruta inválidos.
-2. **Vídeo en memoria.** Traducir el formato negociado y los pasos de fila a
-   `Frame`. Probar el recorte, el relleno de filas y las conversiones con los
-   mismos píxeles. Conservar la marca de presentación al enviar al visor.
-3. **Adaptadores de sistema.** Abrir y cerrar flujos fuera del núcleo, en
-   módulos separados para Linux y Windows. Verificar permisos, desconexiones,
-   cambios de formato, agotamiento de colas y recuperación con equipos reales.
-   Mantener la implementación anterior para rutas que requieran efectos,
-   ajuste de deriva o dispositivos virtuales durante la transición.
-4. **Grafo y aplicación.** Cambiar cada consumidor tras comparar sus resultados.
-   La interfaz, la persistencia, MIDI, los controladores y la red tienen ciclos
-   de vida propios y quedan fuera de las bibliotecas de procesamiento.
+El modo `--native-media` de la aplicación y del servicio de interfaz permite
+enlazar dispositivos directamente. Cada fuente de audio se lee una vez por
+bloque aunque esté conectada a varias salidas. Cada salida recibe una mezcla.
+Las cámaras se conectan al destino de vista previa. El inventario y los
+medidores por sí solos no inician ninguna captura.
 
-## Límites durante el procesamiento
+## Validación
 
-El propietario de cada flujo reserva los búferes al configurar el formato.
-La enumeración de dispositivos, la instalación de tablas de rutas y la E/S
-de archivos se ejecutan fuera del callback. Las colas son estructuras de
-propietario único. El adaptador debe resolver el intercambio entre hilos.
+Las pruebas de la biblioteca generan muestras y fotogramas en memoria.
+Los simuladores de Linux interceptan las llamadas del núcleo en ejecutables
+de prueba aislados. El grafo proporciona un inventario y trabajadores
+simulados que usan el enrutador y las colas de producción.
 
-Si se interrumpe una fuente, vaciar su cola y reiniciar el remuestreador para
-evitar que se reproduzcan datos anteriores. Si cambia el formato de vídeo,
-crear una cola con el nuevo `VideoSpec` antes de aceptar el siguiente fotograma.
-
-## Validación pendiente en hardware
-
-- En Linux, confirmar las capacidades de cada nodo de vídeo y comprobar
-  permisos con una cámara, un micrófono y una salida reales.
-- En Windows nativo, cotejar el inventario con las interfaces del sistema
-  y comprobar WinMM, Media Foundation y la presentación en GDI.
-- Con dos dispositivos físicos, medir la deriva durante una sesión prolongada.
-  La relación fija del remuestreador solo corrige frecuencias nominales.
+La validación física queda pendiente. Conviene medir la deriva durante una
+sesión prolongada, la latencia, los permisos, los formatos disponibles y el
+comportamiento ante ocupación o desconexión en ambos sistemas.

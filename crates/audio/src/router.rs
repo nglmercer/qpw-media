@@ -1,4 +1,4 @@
-use crate::{finite_or_zero, meter::Levels, AudioError, AudioFormat, Meter};
+use crate::{dsp::ChannelMap, finite_or_zero, meter::Levels, AudioError, AudioFormat, Meter};
 
 /// A link between two endpoints in a [`Router`]. All indices start at zero.
 ///
@@ -214,22 +214,31 @@ fn mix(
         *destination = (*destination + value).clamp(f32::MIN, f32::MAX);
     };
 
+    // Use the same channel policy as standalone mapping. Mix directly into
+    // the accumulator to avoid allocating or clearing a mapped scratch block.
+    let map = ChannelMap::between(in_channels as u16, out_channels as u16);
     for (src, dst) in input
         .chunks_exact(in_channels)
         .zip(output.chunks_exact_mut(out_channels))
     {
         if let Some((from, to)) = route.channels {
             add(src[usize::from(from)], &mut dst[usize::from(to)]);
-        } else if in_channels == 1 {
-            for sample in dst {
-                add(src[0], sample);
+            continue;
+        }
+        match map {
+            ChannelMap::Replicate => {
+                for sample in dst {
+                    add(src[0], sample);
+                }
             }
-        } else if out_channels == 1 {
-            let sum: f64 = src.iter().map(|&x| f64::from(finite_or_zero(x))).sum();
-            add((sum / in_channels as f64) as f32, &mut dst[0]);
-        } else {
-            for (&sample, destination) in src.iter().zip(dst) {
-                add(sample, destination);
+            ChannelMap::Fold => {
+                let sum: f64 = src.iter().map(|&x| f64::from(finite_or_zero(x))).sum();
+                add((sum / in_channels as f64) as f32, &mut dst[0]);
+            }
+            ChannelMap::Identity | ChannelMap::Positional => {
+                for (&sample, destination) in src.iter().zip(dst) {
+                    add(sample, destination);
+                }
             }
         }
     }

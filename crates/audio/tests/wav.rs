@@ -1,6 +1,6 @@
 use qpw_audio::{
     pcm::PcmFormat::*,
-    wav::{Reader, Writer},
+    wav::{compact_header, inspect_compact_header, Reader, Writer},
     AudioFormat,
 };
 use std::io::ErrorKind;
@@ -8,6 +8,42 @@ use std::io::ErrorKind;
 // Mono U8 at 8 kHz, three samples and a padding byte.
 const MONO: &[u8] = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\
                       \x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x03\0\0\0\0\x80\xc0\0";
+
+#[test]
+fn compact_headers_keep_the_audio_at_offset_44() {
+    let mono = AudioFormat::new(8000, 1).unwrap();
+    assert_eq!(compact_header(mono, U8, 3).unwrap(), MONO[..44]);
+    let stereo = AudioFormat::new(48_000, 2).unwrap();
+    let mut bytes = compact_header(stereo, F32Le, 0).unwrap().to_vec();
+    bytes.extend_from_slice(&0.25f32.to_le_bytes());
+    bytes.extend_from_slice(&(-1.5f32).to_le_bytes());
+    let header = compact_header(stereo, F32Le, 1).unwrap();
+    assert_eq!(inspect_compact_header(header).unwrap(), (stereo, F32Le, 8));
+    assert_eq!(&header[36..40], b"data");
+    bytes[..44].copy_from_slice(&header);
+    let mut reader = Reader::new(bytes.as_slice()).unwrap();
+    let mut frame = [0.0; 2];
+    assert_eq!(reader.read_frames(&mut frame).unwrap(), 1);
+    assert_eq!(frame, [0.25, -1.5]);
+    let max = (u32::MAX - 36) / 8;
+    assert!(compact_header(stereo, F32Le, max).is_ok());
+    assert!(compact_header(stereo, F32Le, max + 1).is_err());
+}
+
+#[test]
+fn recovery_ignores_only_the_length_fields() {
+    let format = AudioFormat::new(44_100, 2).unwrap();
+    let mut header = compact_header(format, F32Le, 0).unwrap();
+    header[4..8].fill(0xff);
+    header[40..].copy_from_slice(&17u32.to_le_bytes());
+    assert!(Reader::new(header.as_slice()).is_err());
+    assert_eq!(inspect_compact_header(header).unwrap(), (format, F32Le, 17));
+    for offset in [0, 8, 12, 16, 20, 22, 24, 28, 32, 34, 36] {
+        let mut broken = header;
+        broken[offset] ^= 0xff;
+        assert!(inspect_compact_header(broken).is_err(), "offset {offset}");
+    }
+}
 
 #[test]
 fn writes_known_header_and_pads_once() {

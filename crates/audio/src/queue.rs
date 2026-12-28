@@ -1,5 +1,7 @@
 use crate::{finite_or_zero, AudioError, AudioFormat};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::Arc;
 
 /// A FIFO of whole interleaved frames, with storage reserved at construction.
 ///
@@ -102,5 +104,132 @@ impl AudioQueue {
     /// Forget any buffered samples after a discontinuity. Counters are cumulative.
     pub fn clear(&mut self) {
         self.samples.clear();
+    }
+}
+
+/// Allocate an inter-thread PCM ring for one writer and one active reader.
+///
+/// Capacity and transfer counts are in individual samples. A zero capacity
+/// selects the minimum of one sample. All allocation happens here. Each
+/// transfer publishes its entire accepted prefix with one release store.
+/// Neither side waits for the other, and the ring preserves every sample bit.
+pub fn sample_ring(capacity: usize) -> (SampleWriter, SampleReader) {
+    let shared = Arc::new(Storage {
+        samples: (0..capacity.max(1)).map(|_| AtomicU32::new(0)).collect(),
+        front: AtomicUsize::new(0),
+        end: AtomicUsize::new(0),
+        reading: AtomicBool::new(false),
+    });
+    (SampleWriter(shared.clone()), SampleReader(shared))
+}
+
+struct Storage {
+    samples: Box<[AtomicU32]>,
+    // Positions span two laps. Equal positions mean empty and positions
+    // one lap apart mean full, even for non-power-of-two capacities.
+    front: AtomicUsize,
+    end: AtomicUsize,
+    reading: AtomicBool,
+}
+
+impl Storage {
+    fn count(&self, front: usize, end: usize) -> usize {
+        if front <= end {
+            end - front
+        } else {
+            2 * self.samples.len() - front + end
+        }
+    }
+
+    fn slots(&self, position: usize) -> impl Iterator<Item = &AtomicU32> {
+        let (before, after) = self.samples.split_at(position % self.samples.len());
+        after.iter().chain(before)
+    }
+}
+
+/// Producer endpoint of a [`sample_ring`].
+pub struct SampleWriter(Arc<Storage>);
+
+impl SampleWriter {
+    /// Fixed sample capacity.
+    pub fn capacity(&self) -> usize {
+        self.0.samples.len()
+    }
+
+    /// Number of samples waiting for the reader.
+    pub fn backlog(&self) -> usize {
+        self.0.count(
+            self.0.front.load(Ordering::Acquire),
+            self.0.end.load(Ordering::Relaxed),
+        )
+    }
+
+    /// Number of samples that fit without overwriting queued data.
+    pub fn space(&self) -> usize {
+        self.capacity() - self.backlog()
+    }
+
+    /// Store the prefix that fits. Returns the number of samples accepted.
+    pub fn write(&mut self, input: &[f32]) -> usize {
+        let end = self.0.end.load(Ordering::Relaxed);
+        let n = input.len().min(self.space());
+        for (slot, sample) in self.0.slots(end).zip(&input[..n]) {
+            slot.store(sample.to_bits(), Ordering::Relaxed);
+        }
+        self.0
+            .end
+            .store((end + n) % (2 * self.capacity()), Ordering::Release);
+        n
+    }
+}
+
+/// Reader endpoint of a [`sample_ring`]. A clone shares the same cursor,
+/// allowing an idle handle to hand off a stream to a replacement worker.
+/// Only one reader should be active. Overlapping calls return immediately
+/// without consuming or clearing samples.
+#[derive(Clone)]
+pub struct SampleReader(Arc<Storage>);
+
+impl SampleReader {
+    /// Fixed sample capacity.
+    pub fn capacity(&self) -> usize {
+        self.0.samples.len()
+    }
+
+    /// Number of samples available to read.
+    pub fn available(&self) -> usize {
+        self.0
+            .count(
+                self.0.front.load(Ordering::Acquire),
+                self.0.end.load(Ordering::Acquire),
+            )
+            .min(self.capacity())
+    }
+
+    /// Read available samples, leaving any unused output untouched.
+    pub fn read(&mut self, output: &mut [f32]) -> usize {
+        if self.0.reading.swap(true, Ordering::Acquire) {
+            return 0;
+        }
+        let front = self.0.front.load(Ordering::Relaxed);
+        let end = self.0.end.load(Ordering::Acquire);
+        let n = self.0.count(front, end).min(output.len());
+        for (slot, sample) in self.0.slots(front).zip(&mut output[..n]) {
+            *sample = f32::from_bits(slot.load(Ordering::Relaxed));
+        }
+        self.0
+            .front
+            .store((front + n) % (2 * self.capacity()), Ordering::Release);
+        self.0.reading.store(false, Ordering::Release);
+        n
+    }
+
+    /// Consume all samples published before this call's snapshot.
+    pub fn clear(&mut self) {
+        if !self.0.reading.swap(true, Ordering::Acquire) {
+            let end = self.0.end.load(Ordering::Acquire);
+            self.0.front.store(end, Ordering::Release);
+            self.0.reading.store(false, Ordering::Release);
+        }
     }
 }

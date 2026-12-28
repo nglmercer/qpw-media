@@ -20,11 +20,16 @@
 
 #![forbid(unsafe_code)]
 
+mod channel;
 mod frame;
 mod queue;
 mod transform;
 pub mod y4m;
 
-pub use frame::{Frame, FrameRate, PixelFormat, VideoError, VideoSpec, MAX_FRAME_BYTES};
+pub use channel::{normalize_queue_depth, FrameChannel, Latest, MAX_QUEUE_DEPTH};
+pub use frame::{
+    Frame, FrameBuffer, FrameRate, PixelFormat, VideoError, VideoSpec, MAX_FRAME_BYTES,
+    MAX_VIDEO_FPS, MAX_VIDEO_HEIGHT, MAX_VIDEO_WIDTH,
+};
 pub use queue::{FrameQueue, TimedFrame};
-pub use transform::{Rect, Transform};
+pub use transform::{LumaRounding, Rect, Sampling, Transform, TransformOptions, YuvRange};

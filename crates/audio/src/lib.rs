@@ -16,6 +16,7 @@
 //! # Ok::<(), qpw_audio::AudioError>(())
 //! ```
 
+pub mod dsp;
 mod format;
 mod meter;
 pub mod pcm;
@@ -26,7 +27,7 @@ pub mod wav;
 
 pub use format::AudioFormat;
 pub use meter::Meter;
-pub use queue::AudioQueue;
+pub use queue::{sample_ring, AudioQueue, SampleReader, SampleWriter};
 pub use router::{Route, Router};
 
 use std::fmt;

@@ -2,6 +2,9 @@ use std::fmt;
 
 /// Maximum size of a frame, including row padding (128 MiB).
 pub const MAX_FRAME_BYTES: usize = 128 * 1024 * 1024;
+pub const MAX_VIDEO_WIDTH: u32 = 7680;
+pub const MAX_VIDEO_HEIGHT: u32 = 4320;
+pub const MAX_VIDEO_FPS: u32 = 240;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum VideoError {
@@ -38,7 +41,7 @@ impl fmt::Display for VideoError {
 
 impl std::error::Error for VideoError {}
 
-/// Byte order in memory. YUV uses BT.601 limited range throughout this crate.
+/// Byte order in memory. YUV defaults to BT.601 limited range.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum PixelFormat {
     /// Red, green, blue, unused.
@@ -57,6 +60,36 @@ pub enum PixelFormat {
     Yuyv,
 }
 
+impl PixelFormat {
+    /// Check stream geometry and chroma alignment before allocating any storage.
+    pub fn validate_dimensions(self, width: u32, height: u32) -> Result<(), VideoError> {
+        let aligned = match self {
+            Self::Nv12 | Self::I420 => width % 2 == 0 && height % 2 == 0,
+            Self::Yuyv => width % 2 == 0,
+            _ => true,
+        };
+        if !aligned
+            || !(1..=MAX_VIDEO_WIDTH).contains(&width)
+            || !(1..=MAX_VIDEO_HEIGHT).contains(&height)
+        {
+            return Err(VideoError::InvalidDimensions);
+        }
+        Ok(())
+    }
+
+    /// Tight storage estimate before validation, or `None` on overflow.
+    /// For 4:2:0 it assumes half as many chroma bytes as pixels, rounding
+    /// down. Use [`VideoSpec::new`] to reject misaligned and oversized frames.
+    pub fn storage_bytes(self, width: u32, height: u32) -> Option<usize> {
+        let pixels = (width as usize).checked_mul(height as usize)?;
+        match self {
+            Self::Nv12 | Self::I420 => pixels.checked_add(pixels / 2),
+            Self::Yuyv => pixels.checked_mul(2),
+            _ => pixels.checked_mul(4),
+        }
+    }
+}
+
 /// A positive, reduced fraction of frames per second.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct FrameRate {
@@ -67,7 +100,9 @@ pub struct FrameRate {
 impl FrameRate {
     /// Accepts rates up to 240 fps, including fractional rates such as 30000/1001.
     pub fn new(numerator: u32, denominator: u32) -> Result<Self, VideoError> {
-        if numerator == 0 || u64::from(numerator) > 240 * u64::from(denominator) {
+        if numerator == 0
+            || u64::from(numerator) > u64::from(MAX_VIDEO_FPS) * u64::from(denominator)
+        {
             return Err(VideoError::InvalidFrameRate);
         }
         let (mut a, mut b) = (numerator, denominator);
@@ -107,17 +142,7 @@ impl VideoSpec {
         format: PixelFormat,
         fps: FrameRate,
     ) -> Result<Self, VideoError> {
-        if !(1..=7680).contains(&width) || !(1..=4320).contains(&height) {
-            return Err(VideoError::InvalidDimensions);
-        }
-        let aligned = match format {
-            PixelFormat::Nv12 | PixelFormat::I420 => width % 2 == 0 && height % 2 == 0,
-            PixelFormat::Yuyv => width % 2 == 0,
-            _ => true,
-        };
-        if !aligned {
-            return Err(VideoError::InvalidDimensions);
-        }
+        format.validate_dimensions(width, height)?;
         Ok(Self {
             width,
             height,
@@ -161,7 +186,78 @@ impl VideoSpec {
 
     /// Byte count for a tightly packed frame.
     pub fn frame_bytes(self) -> usize {
-        self.planes().iter().map(|(bytes, rows)| bytes * rows).sum()
+        self.format
+            .storage_bytes(self.width, self.height)
+            .expect("validated frame dimensions")
+    }
+
+    /// Byte offsets of one tightly packed plane, or `None` for an absent plane.
+    pub fn plane_range(self, plane: usize) -> Option<std::ops::Range<usize>> {
+        let planes = self.planes();
+        let &(width, rows) = planes.get(plane)?;
+        if rows == 0 {
+            return None;
+        }
+        let start: usize = planes[..plane].iter().map(|(w, h)| w * h).sum();
+        Some(start..start + width * rows)
+    }
+}
+
+/// Reusable owned storage. Metadata such as device IDs and capture times
+/// stays with the application. The buffer can be borrowed as a [`Frame`].
+#[derive(Clone, Debug)]
+pub struct FrameBuffer {
+    spec: VideoSpec,
+    bytes: Vec<u8>,
+}
+
+impl FrameBuffer {
+    /// Take ownership of exactly one frame, retaining the vector's capacity.
+    pub fn new(spec: VideoSpec, bytes: Vec<u8>) -> Result<Self, VideoError> {
+        check_length(&bytes, spec.frame_bytes())?;
+        Ok(Self { spec, bytes })
+    }
+
+    /// Adopt a filled prefix from a larger reusable capture buffer.
+    pub fn from_prefix(
+        spec: VideoSpec,
+        mut bytes: Vec<u8>,
+        filled: usize,
+    ) -> Result<Self, VideoError> {
+        bytes.truncate(filled);
+        if filled != spec.frame_bytes() || bytes.len() != filled {
+            return Err(VideoError::LengthMismatch {
+                expected: spec.frame_bytes(),
+                actual: bytes.len(),
+            });
+        }
+        Ok(Self { spec, bytes })
+    }
+
+    pub fn allocate(spec: VideoSpec) -> Result<Self, VideoError> {
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(spec.frame_bytes())
+            .map_err(|_| VideoError::AllocationFailed)?;
+        bytes.resize(spec.frame_bytes(), 0);
+        Ok(Self { spec, bytes })
+    }
+
+    pub fn spec(&self) -> VideoSpec {
+        self.spec
+    }
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+    pub fn bytes_mut(&mut self) -> &mut [u8] {
+        &mut self.bytes
+    }
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.bytes
+    }
+
+    pub fn frame(&self) -> Frame<'_> {
+        Frame::new(self.spec, &self.bytes).expect("buffer length is fixed at construction")
     }
 }
 

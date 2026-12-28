@@ -1,4 +1,7 @@
-//! Streaming, interleaved sample-rate conversion with integer timing.
+//! Streaming sample-rate conversion for fixed or independently clocked streams.
+//!
+//! [`LinearResampler`] uses exact integer timing for fixed rates.
+//! [`VariableResampler`] supports runtime adjustments and caller-managed staging.
 //!
 //! Linear interpolation is inexpensive and adds at most one input frame of
 //! lookahead. It has no anti-aliasing filter. Band-limit the source before
@@ -6,6 +9,9 @@
 
 use crate::{finite_or_zero, AudioFormat};
 use std::fmt;
+
+mod variable;
+pub use variable::{Converted, VariableResampler};
 
 /// A format or buffer mismatch. Errors never advance the stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

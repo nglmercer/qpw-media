@@ -50,3 +50,37 @@ fn single_slot_can_be_reused_after_disconnect() {
     assert_eq!(q.pop().unwrap().pts, Duration::from_secs(1));
     assert_eq!(q.dropped(), 0);
 }
+
+#[test]
+fn owned_channel_bounds_backlog_and_preserves_application_metadata() {
+    use qpw_video::FrameChannel;
+    let channel = FrameChannel::new(2);
+    for sequence in 10..14 {
+        channel.push_from_callback((sequence, vec![sequence; 8]));
+    }
+    assert_eq!(
+        (channel.len(), channel.received(), channel.dropped()),
+        (2, 4, 2)
+    );
+    assert_eq!(channel.pop_latest(), Some((13, vec![13; 8])));
+    assert_eq!(channel.dropped(), 3);
+    channel.push_overwrite((42, vec![]));
+    channel.clear();
+    assert_eq!(channel.dropped(), 4);
+    assert!(channel.is_empty());
+}
+
+#[test]
+fn latest_snapshots_live_across_replacement_and_clear() {
+    use qpw_video::Latest;
+    let slot = Latest::new();
+    let reader = slot.clone();
+    slot.publish(vec![5]);
+    let old = reader.latest().unwrap();
+    assert!(slot.try_publish(vec![9]));
+    assert_eq!(*reader.latest().unwrap(), vec![9]);
+    slot.clear();
+    assert_eq!(reader.updates(), 2);
+    assert!(reader.latest().is_none());
+    assert_eq!(*old, vec![5]);
+}

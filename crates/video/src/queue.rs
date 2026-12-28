@@ -24,7 +24,9 @@ pub struct FrameQueue {
 impl FrameQueue {
     /// Allocate 1–8 slots, with a combined limit of 256 MiB of pixel data.
     pub fn new(spec: VideoSpec, capacity: usize) -> Result<Self, VideoError> {
-        if !(1..=8).contains(&capacity) || spec.frame_bytes() * capacity > 256 * 1024 * 1024 {
+        if !(1..=crate::MAX_QUEUE_DEPTH).contains(&capacity)
+            || spec.frame_bytes() * capacity > 256 * 1024 * 1024
+        {
             return Err(VideoError::InvalidCapacity);
         }
         let bytes = spec.frame_bytes() * capacity;
