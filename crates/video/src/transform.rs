@@ -24,6 +24,7 @@ impl Transform {
     /// Crop, mirror and scale to the target dimensions with nearest-neighbor
     /// sampling. Each output chroma sample averages its 2×1 or 2×2 pixel group.
     /// Alpha is preserved between alpha formats and otherwise treated as opaque.
+    /// Geometry-only RGBx/BGRx operations without scaling preserve the X byte.
     ///
     /// Both specifications must have the same frame rate. The output slice
     /// must have exactly `target.frame_bytes()` bytes. Errors leave it unchanged.
@@ -55,6 +56,23 @@ impl Transform {
             return Err(VideoError::InvalidCrop);
         }
 
+        // A crop or flip that preserves the layout can move whole rows or
+        // pixels directly. Avoid resampling already-subsampled chroma.
+        let aligned = match source.format() {
+            PixelFormat::Nv12 | PixelFormat::I420 => (crop.x | crop.y) % 2 == 0,
+            PixelFormat::Yuyv => false,
+            _ => true,
+        };
+        if !self.grayscale
+            && aligned
+            && source.format() == target.format()
+            && crop.width == target.width()
+            && crop.height == target.height()
+        {
+            self.copy_region(input, target, crop, output);
+            return Ok(());
+        }
+
         let (width, height) = (target.width() as usize, target.height() as usize);
         let sample = |x, y| {
             let sx = crop.x as usize + map_axis(x, width, crop.width as usize, self.flip_x);
@@ -83,6 +101,36 @@ impl Transform {
             }
         }
         Ok(())
+    }
+
+    fn copy_region(&self, input: Frame<'_>, target: VideoSpec, crop: Rect, output: &mut [u8]) {
+        let mut offset = 0;
+        for (plane, (bytes, rows)) in target.planes().into_iter().enumerate() {
+            if rows == 0 {
+                break;
+            }
+            let unit = match target.format() {
+                PixelFormat::Nv12 if plane == 1 => 2,
+                PixelFormat::I420 | PixelFormat::Nv12 => 1,
+                _ => 4,
+            };
+            let divisor = if plane == 0 { 1 } else { 2 };
+            let start = crop.x as usize / divisor * unit;
+            let top = crop.y as usize / divisor;
+            for row in 0..rows {
+                let y = if self.flip_y { rows - row - 1 } else { row };
+                let src = &input.row(plane, top + y)[start..start + bytes];
+                let dst = &mut output[offset..offset + bytes];
+                offset += bytes;
+                if self.flip_x {
+                    for (to, from) in dst.chunks_exact_mut(unit).zip(src.rchunks_exact(unit)) {
+                        to.copy_from_slice(from);
+                    }
+                } else {
+                    dst.copy_from_slice(src);
+                }
+            }
+        }
     }
 }
 

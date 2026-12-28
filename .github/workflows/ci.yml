@@ -1,0 +1,27 @@
+name: Media
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets --frozen -- -D warnings
+      - run: cargo test --workspace --release --frozen
+      - run: cargo build --workspace --examples --release --frozen
+      - name: Simulate ALSA and V4L2
+        if: runner.os == 'Linux'
+        run: tools/linux-tests/run.sh
+      - name: Check X11 pixel readback
+        if: runner.os == 'Linux'
+        run: xvfb-run -a -s "-screen 0 1024x768x24 -nolisten tcp" cargo test --frozen -p qpw-native --lib present_and_read_back -- --ignored

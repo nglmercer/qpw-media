@@ -1,20 +1,21 @@
 # qpw-media
 
 Bibliotecas de Rust para la primera etapa del rediseño de qpwgraph-rs en
-**Linux y Windows**. Cada paquete se puede usar por separado. Los tres
+**Linux y Windows**. Los cuatro paquetes
 compilan sin descargar dependencias y no necesitan un servidor de audio,
-una cámara ni una interfaz gráfica para ejecutar las pruebas.
+una cámara ni una interfaz gráfica para ejecutar las pruebas predeterminadas.
 
 | Paquete | Responsabilidad | Ejemplo |
 | --- | --- | --- |
 | [qpw-audio](crates/audio/src/lib.rs) | Convertir, remuestrear, enrutar y mezclar PCM. Leer y escribir WAV. | [Mezclar dos archivos](crates/audio/examples/mix.rs) |
 | [qpw-video](crates/video/src/lib.rs) | Validar y transformar fotogramas en CPU. Leer y escribir Y4M. | [Reflejar vídeo horizontalmente](crates/video/examples/mirror.rs) |
 | [qpw-devices](crates/devices/src/lib.rs) | Enumerar interfaces de audio y nodos de vídeo del sistema. | [Listar dispositivos](crates/devices/examples/devices.rs) |
+| [qpw-native](crates/native/src/lib.rs) | Capturar audio y vídeo, reproducir PCM y mostrar fotogramas. | [Flujos en vivo](crates/native/examples/live.rs) |
 
-Audio y vídeo usan únicamente la biblioteca estándar de Rust y prohíben
-`unsafe`. La enumeración nativa está aislada en `qpw-devices`. Esta versión
-procesa memoria, archivos y flujos de bytes. La apertura de cámaras, la
-captura de micrófono y la reproducción en altavoces quedan pendientes.
+Los núcleos de audio y vídeo usan la biblioteca estándar de Rust y prohíben
+`unsafe`. Los adaptadores de sistema se concentran en `qpw-devices` y
+`qpw-native`. Solo hay dependencias entre paquetes de este repositorio.
+La licencia es [MIT](LICENSE).
 
 ## Probar en local
 
@@ -40,6 +41,65 @@ aporta el 50 % de su amplitud a la salida estéreo de 16 bits. Si una termina
 antes, el resto de esa entrada aporta silencio. `mirror` conserva la resolución
 y la frecuencia de fotogramas de un Y4M I420 progresivo de 8 bits.
 
+## Captura y reproducción en tiempo real
+
+Los adaptadores nativos se compilan para x86-64 y ARM64 de 64 bits. Usan
+las interfaces del sistema directamente.
+
+| Operación | Linux | Windows |
+| --- | --- | --- |
+| Captura y reproducción de audio | Dispositivos PCM del kernel ALSA | WinMM con tres bloques reutilizables de PCM de 16 bits |
+| Captura de cámara | V4L2 con `mmap` | Media Foundation con lector síncrono |
+| Reproducción de vídeo | X11 local o XWayland mediante socket Unix | Ventana Win32 y GDI |
+
+El patrón de vídeo dura tres segundos y no abre dispositivos de captura.
+
+```sh
+cargo run --release --frozen --example live -- pattern
+```
+
+Los siguientes comandos activan los dispositivos elegidos. `camera` muestra
+una vista previa hasta cerrar la ventana. `record-stereo` y `record-mono`
+graban cinco segundos a 48 kHz en un archivo nuevo. El reproductor de audio
+solicita el formato del WAV y completa el último bloque con silencio.
+
+```sh
+cargo run --release --frozen --example live -- camera
+cargo run --release --frozen --example live -- record-stereo captura.wav
+cargo run --release --frozen --example live -- play-audio captura.wav
+cargo run --release --frozen --example live -- play-video entrada.y4m
+```
+
+En Linux, añade la ruta del dispositivo como último argumento, por ejemplo
+`camera /dev/video0` o `record-mono voz.wav /dev/snd/pcmC2D0c`. Por defecto
+se usa `/dev/video0` y el primer dispositivo PCM compatible y disponible.
+Un servidor de sonido puede tener ocupado el dispositivo. La cámara requiere
+captura progresiva sin comprimir en un único búfer V4L2 y una frecuencia
+informada por el controlador. La ventana requiere `DISPLAY` local con
+TrueColor de 24 bits. Para escritorios Wayland se necesita XWayland.
+
+En Windows, el selector de audio acepta un índice WinMM o una ruta de
+interfaz compatible y por defecto usa el dispositivo del sistema. La cámara
+acepta una ruta o el índice de vídeo de `qpw-devices`. Se elige el modo
+compatible más cercano. MJPEG requiere un decodificador de Media Foundation
+del sistema. El audio admite mono o estéreo.
+
+### Contrato de los flujos
+
+- Abre cada flujo en el hilo que lo usará. Las llamadas de lectura y escritura
+  son síncronas y pueden esperar. Evita ejecutarlas en el hilo de la interfaz.
+- `audio::Capture::read` y `audio::Playback::write` procesan bloques completos
+  de `f32` intercalado. El tamaño del búfer es cuadros por bloque × canales.
+  Llama a `drain` para reproducir la cola antes de cerrar. El tiempo de espera
+  para un bloque es de dos segundos y para vaciar la cola de cinco.
+- Consulta `camera::Camera::spec` tras abrir la cámara. Reserva una vez
+  `spec.frame_bytes()` para `read`. En Linux la espera de cámara es de dos
+  segundos. En Windows la controla el lector síncrono del sistema. Ante un
+  cambio de formato o desconexión, vuelve a abrir y renegocia.
+- `display::Display::show` presenta un fotograma y devuelve `false` al cerrar
+  la ventana. El ejemplo usa la cadencia de la cámara o el reloj del archivo.
+  La API trabaja por flujo y no sincroniza automáticamente audio y vídeo.
+
 ## Usar desde otro proyecto
 
 Para una aplicación que esté en una carpeta hermana de `qpw-media`, añade al
@@ -50,6 +110,7 @@ Para una aplicación que esté en una carpeta hermana de `qpw-media`, añade al
 qpw-audio = { path = "../qpw-media/crates/audio" }
 qpw-video = { path = "../qpw-media/crates/video" }
 qpw-devices = { path = "../qpw-media/crates/devices" }
+qpw-native = { path = "../qpw-media/crates/native" }
 ```
 
 ### Audio
@@ -128,6 +189,15 @@ cargo test --workspace --release --frozen
 cargo tree --workspace --target all --frozen
 ```
 
-El árbol de dependencias debe mostrar únicamente los tres paquetes locales.
+El árbol de dependencias debe mostrar únicamente los cuatro paquetes locales.
+En Linux, `tools/linux-tests/run.sh` simula las respuestas de ALSA y V4L2
+con las cabeceras del kernel, un compilador C y el enlazador del sistema.
+Este código de prueba no forma parte de las bibliotecas. Para verificar
+la ventana sin usar la pantalla del escritorio se puede ejecutar
+`xvfb-run -a cargo test --frozen -p qpw-native present_and_read_back -- --ignored`.
+
+Las pruebas sintéticas verifican formatos, transferencias, recuperación de
+errores y píxeles. Quedan por medir la latencia, la deriva, los permisos y las
+desconexiones en equipos físicos.
 Consulta la [guía de integración con qpwgraph-rs](MIGRATION.md) para conectar
 estas bibliotecas al proyecto existente.

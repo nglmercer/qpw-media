@@ -11,5 +11,14 @@ name = "qpw-devices"
 version = "0.1.0"
 
 [[package]]
+name = "qpw-native"
+version = "0.1.0"
+dependencies = [
+ "qpw-audio",
+ "qpw-devices",
+ "qpw-video",
+]
+
+[[package]]
 name = "qpw-video"
 version = "0.1.0"

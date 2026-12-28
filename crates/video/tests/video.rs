@@ -212,3 +212,33 @@ fn all_format_pairs_can_crop_at_odd_coordinates_and_resize() {
         }
     }
 }
+
+#[test]
+fn aligned_crop_and_mirrors_move_whole_chroma_pairs_and_preserve_x() {
+    let planes = [
+        1, 2, 3, 4, 5, 6, 0, 7, 8, 9, 10, 11, 12, 0, 13, 14, 15, 16, 17, 18, 0,
+    ];
+    let src = Frame::with_strides(spec(6, 2, Nv12), &planes, [7, 7, 0]).unwrap();
+    let t = Transform {
+        crop: Some(Rect {
+            x: 2,
+            y: 0,
+            width: 4,
+            height: 2,
+        }),
+        flip_x: true,
+        flip_y: true,
+        grayscale: false,
+    };
+    let mut out = [0; 12];
+    t.apply(src, spec(4, 2, Nv12), &mut out).unwrap();
+    assert_eq!(out, [12, 11, 10, 9, 6, 5, 4, 3, 17, 18, 15, 16]);
+    let packed = Frame::new(spec(2, 1, Bgrx), &[1, 2, 3, 4, 5, 6, 7, 8]).unwrap();
+    Transform {
+        flip_x: true,
+        ..Default::default()
+    }
+    .apply(packed, packed.spec(), &mut out[..8])
+    .unwrap();
+    assert_eq!(out[..8], [5, 6, 7, 8, 1, 2, 3, 4]);
+}

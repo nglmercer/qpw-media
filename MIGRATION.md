@@ -1,7 +1,14 @@
 # Integración gradual con qpwgraph-rs
 
-El repositorio actual de qpwgraph-rs permanece independiente. Este documento
-describe cómo sustituir sus componentes cuando se integre el nuevo código.
+[qpwgraph-rs](https://github.com/nglmercer/qpwgraph-rs) consume las bibliotecas
+por revisión fija durante la migración. La primera etapa cubre el cálculo de
+pico y RMS, el recorte y los reflejos horizontal y vertical. Al comparar
+resultados se deben conservar los canales de relleno, el alfa y los tiempos
+de presentación originales.
+
+El escalado y la escala de grises necesitan pruebas de paridad adicionales.
+El punto de muestreo y el redondeo originales difieren de los de
+`qpw_video::Transform`.
 
 | Responsabilidad actual | Punto de entrada en qpw-media | Qué permanece en la aplicación |
 | --- | --- | --- |
@@ -10,6 +17,11 @@ describe cómo sustituir sus componentes cuando se integre el nuevo código.
 | Fotogramas y filtros de `pw-graph-video` | `qpw_video::Frame`, `VideoSpec`, `Transform` | Preparar la memoria, ejecutar el trabajo y presentar la imagen |
 | Colas y vista previa | `AudioQueue`, `FrameQueue` | Coordinar los hilos, fijar la capacidad y publicar los contadores |
 | Inventario de dispositivos | `qpw_devices::list` | Asociar interfaces con nodos y sesiones, resolver permisos y cambios de dispositivo |
+| Flujos nativos | `qpw_native::audio`, `camera::Camera`, `display::Display` | Decidir cuándo usar acceso directo y coordinar el ciclo de vida de los hilos |
+
+El acceso directo a PCM no reproduce el grafo de un servidor PipeWire ni
+el audio por aplicación de WASAPI. Conservar esas rutas permite mantener
+sesiones, enlaces y efectos mientras se prueba el acceso directo.
 
 ## Orden de sustitución
 
@@ -45,6 +57,6 @@ crear una cola con el nuevo `VideoSpec` antes de aceptar el siguiente fotograma.
 - En Linux, confirmar las capacidades de cada nodo de vídeo y comprobar
   permisos con una cámara, un micrófono y una salida reales.
 - En Windows nativo, cotejar el inventario con las interfaces del sistema
-  y comprobar la captura y reproducción cuando existan adaptadores.
+  y comprobar WinMM, Media Foundation y la presentación en GDI.
 - Con dos dispositivos físicos, medir la deriva durante una sesión prolongada.
   La relación fija del remuestreador solo corrige frecuencias nominales.
