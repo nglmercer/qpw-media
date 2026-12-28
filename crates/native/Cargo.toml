@@ -17,3 +17,7 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [lints.clippy]
 undocumented_unsafe_blocks = "deny"
+
+[dev-dependencies]
+qpw-router = { path = "../router" }
+qpw-dsp = { path = "../dsp" }

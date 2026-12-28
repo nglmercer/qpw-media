@@ -84,3 +84,30 @@ fn latest_snapshots_live_across_replacement_and_clear() {
     assert!(reader.latest().is_none());
     assert_eq!(*old, vec![5]);
 }
+
+#[test]
+fn display_and_readers_share_pixels_until_the_last_reader_releases_them() {
+    use qpw_video::Latest;
+    use std::sync::Arc;
+
+    let slot = Latest::new();
+    let mut display = Arc::new([1, 2, 3, 255]);
+    assert!(slot.publish_shared(display.clone()).is_none());
+    let slow = slot.latest().unwrap();
+    let fast = slot.clone().latest().unwrap();
+    assert!(Arc::ptr_eq(&display, &slow) && Arc::ptr_eq(&slow, &fast));
+    display = Arc::new([7, 8, 9, 255]);
+    let mut previous = slot.publish_shared(display.clone()).unwrap();
+    drop(fast);
+    assert!(Arc::get_mut(&mut previous).is_none());
+    assert_eq!(*slow, [1, 2, 3, 255]);
+    assert!(Arc::ptr_eq(&display, &slot.latest().unwrap()));
+    drop(slow);
+    Arc::get_mut(&mut previous).unwrap()[0] = 4;
+    assert!(Arc::ptr_eq(
+        &display,
+        &slot.publish_shared(previous).unwrap()
+    ));
+    assert_eq!(*slot.latest().unwrap(), [4, 2, 3, 255]);
+    assert_eq!(slot.updates(), 3);
+}

@@ -12,4 +12,5 @@ compile_error!("qpw-native supports x86_64 and aarch64 Linux and Windows");
 
 pub mod audio;
 pub mod camera;
+pub mod clock;
 pub mod display;

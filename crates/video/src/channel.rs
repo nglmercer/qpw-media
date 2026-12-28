@@ -169,9 +169,18 @@ impl<T> Latest<T> {
     }
 
     pub fn publish(&self, item: T) {
-        if let Ok(slot) = self.0.value.lock() {
-            self.store(slot, item);
-        }
+        self.publish_shared(Arc::new(item));
+    }
+
+    /// Publish an existing allocation to every reader and return the previous
+    /// one for reuse. Use `Arc::get_mut` before writing to that allocation:
+    /// a slower reader may still be displaying the previous frame.
+    ///
+    /// The lock protects only the pointer exchange. Neither presentation nor
+    /// release of the old allocation happens under the lock.
+    pub fn publish_shared(&self, item: Arc<T>) -> Option<Arc<T>> {
+        let slot = self.0.value.lock().ok()?;
+        self.store(slot, item)
     }
 
     /// Return false on contention instead of waiting for a reader.
@@ -179,15 +188,14 @@ impl<T> Latest<T> {
         let Ok(slot) = self.0.value.try_lock() else {
             return false;
         };
-        self.store(slot, item);
+        self.store(slot, Arc::new(item));
         true
     }
 
-    fn store(&self, mut slot: MutexGuard<'_, Option<Arc<T>>>, item: T) {
-        let previous = slot.replace(Arc::new(item));
+    fn store(&self, mut slot: MutexGuard<'_, Option<Arc<T>>>, item: Arc<T>) -> Option<Arc<T>> {
+        let previous = slot.replace(item);
         self.0.published.fetch_add(1, Ordering::Relaxed);
-        drop(slot);
-        drop(previous);
+        previous
     }
 
     pub fn latest(&self) -> Option<Arc<T>> {

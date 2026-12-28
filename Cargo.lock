@@ -11,13 +11,44 @@ name = "qpw-devices"
 version = "0.1.0"
 
 [[package]]
+name = "qpw-dsp"
+version = "0.1.0"
+dependencies = [
+ "qpw-audio",
+]
+
+[[package]]
+name = "qpw-effects"
+version = "0.1.0"
+
+[[package]]
 name = "qpw-native"
 version = "0.1.0"
 dependencies = [
  "qpw-audio",
  "qpw-devices",
+ "qpw-dsp",
+ "qpw-router",
  "qpw-video",
 ]
+
+[[package]]
+name = "qpw-recording"
+version = "0.1.0"
+dependencies = [
+ "qpw-audio",
+]
+
+[[package]]
+name = "qpw-router"
+version = "0.1.0"
+dependencies = [
+ "qpw-audio",
+]
+
+[[package]]
+name = "qpw-runtime"
+version = "0.1.0"
 
 [[package]]
 name = "qpw-video"

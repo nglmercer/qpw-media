@@ -1,7 +1,7 @@
 # qpw-media
 
-Bibliotecas de Rust para la primera etapa del rediseño de qpwgraph-rs en
-**Linux y Windows**. Los cuatro paquetes
+Bibliotecas de Rust para qpwgraph-rs en
+**Linux y Windows**. Los nueve paquetes
 compilan sin descargar dependencias y no necesitan un servidor de audio,
 una cámara ni una interfaz gráfica para ejecutar las pruebas predeterminadas.
 
@@ -11,6 +11,11 @@ una cámara ni una interfaz gráfica para ejecutar las pruebas predeterminadas.
 | [qpw-video](crates/video/src/lib.rs) | Validar y transformar fotogramas en CPU. Leer y escribir Y4M. | [Reflejar vídeo horizontalmente](crates/video/examples/mirror.rs) |
 | [qpw-devices](crates/devices/src/lib.rs) | Enumerar interfaces de audio y nodos de vídeo del sistema. | [Listar dispositivos](crates/devices/examples/devices.rs) |
 | [qpw-native](crates/native/src/lib.rs) | Capturar audio y vídeo, reproducir PCM y mostrar fotogramas. | [Flujos en vivo](crates/native/examples/live.rs) |
+| [qpw-router](crates/router/src/lib.rs) | Distribuir y mezclar PCM entre salidas con relojes independientes. | [Matriz de mezcla](crates/router/src/tests.rs) |
+| [qpw-runtime](crates/runtime/src/lib.rs) | Abrir, cancelar y cerrar flujos. Medir plazos de procesamiento. | [Reloj y recuperación](crates/runtime/src/tests.rs) |
+| [qpw-dsp](crates/dsp/src/lib.rs) | Ganancia, ecualización, filtros, compresión, limitador y puerta de ruido. | [Señales sintéticas](crates/dsp/tests/signal.rs) |
+| [qpw-effects](crates/effects/src/lib.rs) | Ejecutar procesadores con bypass y recuperar el audio ante fallos. | [Fallos simulados](crates/effects/tests/guard.rs) |
+| [qpw-recording](crates/recording/src/lib.rs) | Escribir WAV en segundo plano y recuperar tomas interrumpidas. | [Grabación](crates/recording/tests/takes.rs) |
 
 Los núcleos de audio y vídeo usan la biblioteca estándar de Rust y prohíben
 `unsafe`. Los adaptadores de sistema se concentran en `qpw-devices` y
@@ -180,6 +185,16 @@ interfaces presentes mediante Configuration Manager del sistema
 (`cfgmgr32`). Las rutas pueden cambiar cuando se reconecta el hardware.
 La enumeración no abre los dispositivos ni comprueba permisos de captura.
 
+## Medir el rendimiento sin dispositivos
+
+`cargo run --release --frozen --example stress -- 2000` procesa ocho entradas
+estéreo de 480 fotogramas con ecualización, las mezcla a 48 y 44,1 kHz y
+compone una capa RGBA sobre un lienzo de 1080p cada diez iteraciones de prueba.
+Informa de los percentiles 50 y 99, el máximo, los ciclos que excedieron
+10 ms de audio o 33,3 ms de vídeo y el tiempo total de CPU del hilo.
+El ejemplo ejecuta las dos cargas por separado a máxima velocidad.
+Los tiempos incluyen la carga del equipo y excluyen dispositivos y ventanas.
+
 ## Verificación
 
 ```sh
@@ -189,7 +204,7 @@ cargo test --workspace --release --frozen
 cargo tree --workspace --target all --frozen
 ```
 
-El árbol de dependencias debe mostrar únicamente los cuatro paquetes locales.
+El árbol de dependencias debe mostrar únicamente los nueve paquetes locales.
 En Linux, `tools/linux-tests/run.sh` simula las respuestas de ALSA y V4L2
 con las cabeceras del kernel, un compilador C y el enlazador del sistema.
 Este código de prueba no forma parte de las bibliotecas. Para verificar
